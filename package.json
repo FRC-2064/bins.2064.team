@@ -1,0 +1,25 @@
+{
+  "name": "2064-bin-studio",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "npm run build && node --test test/*.test.js",
+    "deploy": "npm run build && npx --yes vercel@59.26.0 deploy --prod"
+  },
+  "dependencies": {
+    "@fontsource-variable/google-sans-flex": "5.3.5",
+    "@fontsource-variable/jetbrains-mono": "5.3.1",
+    "fflate": "0.8.4",
+    "lucide": "1.95.0",
+    "manifold-3d": "3.3.2"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "playwright": "1.66.1",
+    "prettier": "3.10.3"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

@@ -1,0 +1,27 @@
+name: Test Bin Studio
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm test
+        env:
+          BIN_PACK_OUT: .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bin-studio
+          path: |
+            bin-studio.html
+            2064-bin-list.csv
+            2064-bin-pack.zip
+          if-no-files-found: error

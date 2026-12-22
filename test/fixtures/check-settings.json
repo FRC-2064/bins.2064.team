@@ -1,0 +1,28 @@
+{
+  "name": "2064 geometry check",
+  "type": "machine",
+  "from": "User",
+  "instantiation": "true",
+  "layer_change_gcode": "G92 E0",
+  "printable_area": [
+    "0x0",
+    "256x0",
+    "256x256",
+    "0x256"
+  ],
+  "printable_height": "256",
+  "nozzle_diameter": [
+    "0.4"
+  ],
+  "layer_height": "0.2",
+  "wall_loops": "3",
+  "sparse_infill_density": "12%",
+  "brim_type": "no_brim",
+  "enable_support": "0",
+  "filament_diameter": [
+    "1.75"
+  ],
+  "filament_density": [
+    "1.24"
+  ]
+}
