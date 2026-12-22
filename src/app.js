@@ -33,7 +33,7 @@ import { defaults, dimensions, designKey, filename, normalize, makeBin } from '.
 import { stl, threeMF, bambu3MF } from './export.js'
 import { extractProfile, summarizeProfile, validateProfile } from './profile.js'
 import { count, restoreList, describe, remaining, estimate } from './stock.js'
-import { views, palette, draw } from './preview.js'
+import { views, orthoViews, palette, createRenderer, createThumbnailer } from './preview.js'
 
 const $ = (id) => document.getElementById(id)
 const glyphs = {
@@ -106,14 +106,31 @@ try {
 } catch {
   profile = null
 }
-const camera = { color: 'Orange', zoom: 1, measure: true }
+const camera = { color: 'Orange', zoom: 1, measure: true, persp: 1 }
 const stage = $('preview')
+const renderer = createRenderer(stage, $('overlay'))
+const meshCache = new Map()
+const MAX_CACHE = 24
+function getSolid(params) {
+  const key = designKey(params)
+  if (meshCache.has(key)) {
+    const hit = meshCache.get(key)
+    meshCache.delete(key)
+    meshCache.set(key, hit)
+    return hit
+  }
+  const built = makeBin(lib, params)
+  meshCache.set(key, built)
+  if (meshCache.size > MAX_CACHE) meshCache.delete(meshCache.keys().next().value)
+  return built
+}
 function theme() {
   const dark = document.documentElement.dataset.theme === 'dark'
   $('theme').innerHTML = icon(dark ? 'sun' : 'moon')
   $('theme').title = dark ? 'Switch to light theme' : 'Switch to dark theme'
   $('theme').setAttribute('aria-label', $('theme').title)
-  paint()
+  renderer.invalidateTheme()
+  schedulePaint()
 }
 $('theme').onclick = () => {
   const html = document.documentElement
@@ -278,7 +295,7 @@ async function syncProfile() {
       cacheProfile(profile)
     }
     renderProfile()
-    update(p)
+    refreshBedNotice()
   } catch {}
 }
 function save() {
@@ -301,31 +318,95 @@ function totals() {
   const row = inventory.find((r) => r.key === designKey(p))
   $('target').textContent = row ? remaining(row) + ' left in list' : 'New size'
 }
-function paint(fast = false) {
-  if (model) draw(stage, model, { ...camera, fast })
+let paintRaf = 0,
+  anim = null
+const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches
+function shortestAngleDelta(from, to) {
+  let d = ((to - from + Math.PI) % (2 * Math.PI)) - Math.PI
+  if (d < -Math.PI) d += 2 * Math.PI
+  return d
 }
-function setView(key) {
-  ;[camera.angle, camera.lift] = views[key]
-  camera.zoom = 1
+function paintNow() {
+  paintRaf = 0
+  if (anim) {
+    const t = Math.min(1, (performance.now() - anim.t0) / anim.dur)
+    const e = 1 - (1 - t) ** 3 // smooth cubic ease-out
+    if (anim.angle !== undefined) camera.angle = anim.fromAngle + anim.dAngle * e
+    if (anim.lift !== undefined) camera.lift = anim.fromLift + (anim.lift - anim.fromLift) * e
+    if (anim.zoom !== undefined) camera.zoom = anim.fromZoom + (anim.zoom - anim.fromZoom) * e
+    if (anim.persp !== undefined) camera.persp = anim.fromPersp + (anim.persp - anim.fromPersp) * e
+    if (t >= 1) anim = null
+    else paintRaf = requestAnimationFrame(paintNow)
+  }
+  if (model) renderer.render(camera)
+}
+function schedulePaint() {
+  if (!paintRaf) paintRaf = requestAnimationFrame(paintNow)
+}
+function stopAnim() {
+  anim = null
+}
+function setView(key, instant = false) {
+  const [targetAngle, targetLift] = views[key]
+  const targetPersp = orthoViews.has(key) ? 0 : 1
   $('view').value = key
-  paint()
+  if (instant || !model || reduceMotion() || camera.angle === undefined) {
+    stopAnim()
+    camera.angle = targetAngle
+    camera.lift = targetLift
+    camera.zoom = 1
+    camera.persp = targetPersp
+    schedulePaint()
+    return
+  }
+  anim = {
+    t0: performance.now(),
+    dur: 190,
+    fromAngle: camera.angle,
+    dAngle: shortestAngleDelta(camera.angle, targetAngle),
+    angle: targetAngle,
+    fromLift: camera.lift,
+    lift: targetLift,
+    fromZoom: camera.zoom,
+    zoom: 1,
+    fromPersp: camera.persp,
+    persp: targetPersp,
+  }
+  schedulePaint()
 }
 function zoom(factor) {
+  if (anim) anim.zoom = undefined
   camera.zoom = Math.max(0.4, Math.min(4, camera.zoom * factor))
-  paint()
+  schedulePaint()
 }
 function orbit(dx, dy) {
   camera.angle -= dx * 0.01
   camera.lift = Math.min(Math.PI / 2, Math.max(-Math.PI / 2, camera.lift + dy * 0.01))
   $('view').value = 'Orbit'
+  if (camera.persp < 1) {
+    if (reduceMotion()) {
+      stopAnim()
+      camera.persp = 1
+    } else if (!anim || anim.persp !== 1 || anim.angle !== undefined) {
+      // Smoothly ease from orthographic preset into natural perspective when starting an orbit
+      anim = {
+        t0: performance.now(),
+        dur: 160,
+        fromPersp: camera.persp,
+        persp: 1,
+      }
+    }
+  } else if (anim && anim.angle !== undefined) {
+    stopAnim()
+  }
 }
-let pointers = new Map(),
-  pending = false
+let pointers = new Map()
 const pinch = () => {
   const [a, b] = [...pointers.values()]
   return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)
 }
 stage.onpointerdown = (e) => {
+  if (anim && anim.angle !== undefined) stopAnim()
   stage.setPointerCapture(e.pointerId)
   pointers.set(e.pointerId, e)
 }
@@ -336,17 +417,10 @@ stage.onpointermove = (e) => {
   pointers.set(e.pointerId, e)
   if (distance) camera.zoom = Math.max(0.4, Math.min(4, (camera.zoom * pinch()) / distance))
   else orbit(e.clientX - old.clientX, e.clientY - old.clientY)
-  if (!pending) {
-    pending = true
-    requestAnimationFrame(() => {
-      paint(!!pointers.size)
-      pending = false
-    })
-  }
+  schedulePaint()
 }
 stage.onlostpointercapture = (e) => {
   pointers.delete(e.pointerId)
-  paint()
 }
 stage.onwheel = (e) => {
   e.preventDefault()
@@ -356,7 +430,7 @@ stage.onkeydown = (e) => {
   const moves = { ArrowUp: [0, 10], ArrowDown: [0, -10], ArrowLeft: [-10, 0], ArrowRight: [10, 0] }
   if (moves[e.key]) {
     orbit(...moves[e.key])
-    paint()
+    schedulePaint()
   } else if (e.key === 'Home') setView('Iso')
   else if (['+', '=', '-'].includes(e.key)) zoom(e.key === '-' ? 0.85 : 1 / 0.85)
   else return
@@ -369,7 +443,7 @@ $('out').onclick = () => zoom(1 / 1.18)
 $('measure').onclick = () => {
   camera.measure = !camera.measure
   $('measure').setAttribute('aria-pressed', camera.measure)
-  paint()
+  schedulePaint()
 }
 for (const [name, rgb] of Object.entries(palette)) {
   const swatch = document.createElement('button')
@@ -381,12 +455,12 @@ for (const [name, rgb] of Object.entries(palette)) {
   swatch.onclick = () => {
     document.querySelectorAll('.swatch').forEach((el) => el.setAttribute('aria-pressed', el === swatch))
     camera.color = name
-    paint()
+    schedulePaint()
   }
   document.querySelector('.colors').append(swatch)
 }
-new ResizeObserver(() => paint()).observe(stage)
-setView('Iso')
+new ResizeObserver(() => schedulePaint()).observe(stage)
+setView('Iso', true)
 const controls = {
   x: ['Width in cells', 1, 9],
   y: ['Depth in cells', 1, 7],
@@ -437,7 +511,41 @@ function bedWarning(params) {
   if (params.h > 62) return 'Check loaded drawer clearance above 62 mm.'
   return ''
 }
-function update(params) {
+function refreshBedNotice() {
+  const warning = bedWarning(p)
+  $('notice').hidden = !warning
+  $('notice').textContent = warning
+  totals()
+}
+let buildRaf = 0,
+  builtKey = ''
+function rebuildModelNow() {
+  if (buildRaf) {
+    cancelAnimationFrame(buildRaf)
+    buildRaf = 0
+  }
+  if (!lib) return
+  const key = designKey(p)
+  if (model && builtKey === key) return
+  try {
+    model = getSolid(p)
+    builtKey = key
+    renderer.setSolid(model)
+    $('error').hidden = true
+    $('download').disabled = false
+    $('more').disabled = false
+    schedulePaint()
+  } catch (err) {
+    model = null
+    builtKey = ''
+    renderer.clear()
+    $('download').disabled = $('more').disabled = true
+    $('error').hidden = false
+    $('error').textContent = 'This shape could not be built. Try fewer dividers.'
+    console.error(err)
+  }
+}
+function update(params, deferMesh = false) {
   p = normalize(params)
   updateSteps()
   $('swap').disabled = p.x > 7
@@ -455,27 +563,15 @@ function update(params) {
   select('layouts', (b, i) => mode === i)
   $('name').textContent = p.x + ' × ' + p.y + (p.scoop ? ' scoop bin' : ' bin')
   $('stats').textContent = dimensions(p).join(' × ') + ' mm  ·  ~' + Math.round(estimate(p)) + ' g PLA'
-  const warning = bedWarning(p)
-  $('notice').hidden = !warning
-  $('notice').textContent = warning
-  totals()
+  refreshBedNotice()
   document
     .querySelectorAll('#quick button')
     .forEach((b) => b.setAttribute('aria-pressed', b.dataset.key === designKey(p)))
   if (!lib) return
-  try {
-    model = makeBin(lib, p)
-    $('error').hidden = true
-    $('download').disabled = false
-    $('more').disabled = false
-    paint()
-  } catch (err) {
-    model = null
-    stage.width = stage.width
-    $('download').disabled = $('more').disabled = true
-    $('error').hidden = false
-    $('error').textContent = 'This shape could not be built. Try fewer dividers.'
-    console.error(err)
+  if (deferMesh) {
+    if (!buildRaf) buildRaf = requestAnimationFrame(rebuildModelNow)
+  } else {
+    rebuildModelNow()
   }
 }
 function load(params) {
@@ -487,7 +583,7 @@ function load(params) {
 $('reset').onclick = () => load(defaults)
 $('swap').onclick = () => update({ ...p, x: p.y, y: p.x, cols: p.rows, rows: p.cols })
 for (const id of ['scoop', 'shelf']) $(id).onclick = () => update({ ...p, [id]: !p[id] })
-$('split').oninput = (e) => update({ ...p, split: +e.target.value })
+$('split').oninput = (e) => update({ ...p, split: +e.target.value }, true)
 for (const b of $('heights').children) b.onclick = () => update({ ...p, h: +b.textContent })
 ;[...$('layouts').children].forEach(
   (b, i) => (b.onclick = () => update({ ...p, cols: (i % 2) + 1, rows: i > 1 ? 2 : 1, split: 50 })),
@@ -515,6 +611,7 @@ document.addEventListener('keydown', (e) => {
 })
 function exportFile(format) {
   menu(false)
+  if (buildRaf) rebuildModelNow()
   if (!model) return
   try {
     const base = filename(p)
@@ -658,13 +755,13 @@ async function handleProfileFile(file) {
     } finally {
       profileBusy = false
       renderProfile()
-      update(p)
+      refreshBedNotice()
     }
   } else {
     profile = next
     cacheProfile(profile)
     renderProfile()
-    update(p)
+    refreshBedNotice()
     show('Saved Bambu print settings in this browser')
   }
 }
@@ -712,7 +809,7 @@ $('clearProfile').onclick = async () => {
   profile = null
   cacheProfile(null)
   renderProfile()
-  update(p)
+  refreshBedNotice()
   show('Print settings removed')
 }
 
@@ -796,20 +893,31 @@ $('batch').onclick = async () => {
 }
 function presets() {
   const options = restoreList([])
+  const jobs = []
   for (const i of [0, 1, 4, 6, 3, 12]) {
     const { params: q, key, target } = options[i]
     const b = document.createElement('button')
     b.className = 'card card-interactive type-num'
     b.dataset.key = key
-    b.innerHTML = `<canvas aria-hidden="true" width="120" height="92"></canvas><div><strong>${q.x} × ${q.y}<span>${q.h} mm</span></strong><small>${target} ${q.cols > 1 ? 'divided' : 'bins'}</small></div>`
+    b.setAttribute('aria-pressed', key === designKey(p))
+    b.innerHTML = `<canvas aria-hidden="true" width="176" height="124"></canvas><div><strong>${q.x} × ${q.y}<span>${q.h} mm</span></strong><small>${target} ${q.cols > 1 ? 'divided' : 'bins'}</small></div>`
     b.onclick = () => load(q)
     $('quick').append(b)
-    const thumb = b.querySelector('canvas'),
-      shape = makeBin(lib, q)
-    new ResizeObserver(() =>
-      draw(thumb, shape, { angle: 0.55, lift: 0.78, color: i === 0 ? 'Orange' : 'Stone', mini: true }),
-    ).observe(thumb)
+    jobs.push({ thumb: b.querySelector('canvas'), q, color: i === 0 ? 'Orange' : 'Stone' })
   }
+  const thumbs = createThumbnailer()
+  let idx = 0
+  function step() {
+    const start = performance.now()
+    while (idx < jobs.length) {
+      const { thumb, q, color } = jobs[idx++]
+      thumbs.draw(thumb, getSolid(q), { angle: 0.56, lift: 0.64, color })
+      if (performance.now() - start > 10) break
+    }
+    if (idx < jobs.length) requestAnimationFrame(step)
+    else thumbs.dispose()
+  }
+  requestAnimationFrame(step)
 }
 for (const b of document.querySelectorAll('button[aria-label]'))
   if (!b.title) b.title = b.getAttribute('aria-label')
@@ -820,8 +928,8 @@ factory({ wasmBinary: wasm })
   .then((kernel) => {
     kernel.setup()
     lib = kernel
-    presets()
     update(defaults)
+    presets()
   })
   .catch((err) => {
     $('error').hidden = false

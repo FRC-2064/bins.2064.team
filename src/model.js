@@ -73,6 +73,15 @@ function foot({ Manifold, Mesh }) {
     new Mesh({ numProp: 3, vertProperties: new Float32Array(vs), triVerts: new Uint32Array(ts) }),
   )
 }
+const footCache = new WeakMap()
+function getFoot(lib) {
+  let cached = footCache.get(lib)
+  if (!cached) {
+    cached = foot(lib)
+    footCache.set(lib, cached)
+  }
+  return cached
+}
 export function cuts(p) {
   const [w, d] = dimensions(p)
   function offsets(count, length) {
@@ -94,13 +103,14 @@ export function makeBin(lib, params) {
     return item
   }
   try {
-    const pad = keep(foot(lib)),
+    const pad = getFoot(lib),
       shell = keep(keep(M.extrude([ring(w, d, 3.75)], h - 4.75)).translate(0, 0, 4.75))
     const pads = []
     for (let j = 0; j < p.y; j++)
       for (let i = 0; i < p.x; i++)
         pads.push(keep(pad.translate((i - (p.x - 1) / 2) * 42, (j - (p.y - 1) / 2) * 42, 0)))
-    const body = keep(M.union([shell, ...pads]))
+    const padSet = pads.length > 1 ? keep(M.compose(pads)) : pads[0]
+    const body = keep(M.union(shell, padSet))
     const limit = d / 2 - WALL
     const r = p.scoop ? Math.min(14, p.y * 6) : 0
     const path = [[-limit, h + 1]]
@@ -121,10 +131,19 @@ export function makeBin(lib, params) {
       prof.intersect(keep(M.extrude([ring(w - 2 * WALL, d - 2 * WALL, 3.75 - WALL)], h + 1))),
     )
     const [xs, ys] = cuts(p)
-    const walls = []
-    for (const x of xs) walls.push(keep(keep(M.cube([WALL, d, 2 * h + 4], true)).translate(x, 0, 0)))
-    for (const y of ys) walls.push(keep(keep(M.cube([w, WALL, 2 * h + 4], true)).translate(0, y, 0)))
-    const voids = walls.length ? keep(cavity.subtract(keep(M.union(walls)))) : cavity
+    const xWalls = xs.map((x) => keep(keep(M.cube([WALL, d, 2 * h + 4], true)).translate(x, 0, 0)))
+    const yWalls = ys.map((y) => keep(keep(M.cube([w, WALL, 2 * h + 4], true)).translate(0, y, 0)))
+    let wallSolid = null
+    if (xWalls.length && yWalls.length) {
+      const xg = xWalls.length > 1 ? keep(M.compose(xWalls)) : xWalls[0]
+      const yg = yWalls.length > 1 ? keep(M.compose(yWalls)) : yWalls[0]
+      wallSolid = keep(M.union(xg, yg))
+    } else if (xWalls.length) {
+      wallSolid = xWalls.length > 1 ? keep(M.compose(xWalls)) : xWalls[0]
+    } else if (yWalls.length) {
+      wallSolid = yWalls.length > 1 ? keep(M.compose(yWalls)) : yWalls[0]
+    }
+    const voids = wallSolid ? keep(cavity.subtract(wallSolid)) : cavity
     // Remove Boolean seam IDs before merging sub-micron slivers at the pad shoulders.
     const solid = keep(keep(keep(body.subtract(voids)).asOriginal()).simplify(0.001))
     if (solid.status() !== 'NoError' || solid.isEmpty() || solid.genus() !== 0) throw Error('Invalid solid')

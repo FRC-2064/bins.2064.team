@@ -349,13 +349,19 @@ footer small {
     var(--color-surface-container)
   );
 }
-#preview {
+#preview,
+#overlay {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
+}
+#preview {
   touch-action: none;
   cursor: grab;
+}
+#overlay {
+  pointer-events: none;
 }
 #preview:active {
   cursor: grabbing;
