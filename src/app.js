@@ -22,12 +22,16 @@ import {
   Download,
   Mouse,
   Radius,
+  SlidersHorizontal,
+  Upload,
+  Trash2,
 } from 'lucide'
 import { zipSync, strToU8 } from 'fflate'
 import factory from 'manifold-3d'
 import wasm from 'manifold-3d/manifold.wasm'
 import { defaults, dimensions, designKey, filename, normalize, makeBin } from './model.js'
-import { stl, threeMF } from './export.js'
+import { stl, threeMF, bambu3MF } from './export.js'
+import { extractProfile, summarizeProfile, validateProfile } from './profile.js'
 import { count, restoreList, describe, remaining, estimate } from './stock.js'
 import { views, palette, draw } from './preview.js'
 
@@ -54,6 +58,9 @@ const glyphs = {
   download: Download,
   mouse: Mouse,
   scoop: Radius,
+  sliders: SlidersHorizontal,
+  upload: Upload,
+  trash: Trash2,
 }
 function icon(name) {
   const content = glyphs[name]
@@ -81,12 +88,23 @@ let lib,
   qty = 1,
   inventory,
   timer,
-  building = false
+  building = false,
+  profile = null,
+  sharedProfile = false,
+  profileBusy = false
 const pref = '2064-bin-studio-v1'
+const profilePref = '2064-bin-profile-v1'
+const canUseApi = location.protocol === 'http:' || location.protocol === 'https:'
 try {
   inventory = restoreList(JSON.parse(localStorage.getItem(pref)))
 } catch {
   inventory = restoreList([])
+}
+try {
+  const cached = localStorage.getItem(profilePref)
+  if (cached) profile = validateProfile(JSON.parse(cached))
+} catch {
+  profile = null
 }
 const camera = { color: 'Orange', zoom: 1, measure: true }
 const stage = $('preview')
@@ -134,6 +152,134 @@ function show(message) {
   $('toast').textContent = message
   $('toast').hidden = false
   timer = setTimeout(() => ($('toast').hidden = true), 2700)
+}
+function cacheProfile(next) {
+  try {
+    if (next) localStorage.setItem(profilePref, JSON.stringify(next))
+    else localStorage.removeItem(profilePref)
+  } catch {}
+}
+function addProfileRow(container, label, buildValue) {
+  const row = document.createElement('div')
+  row.className = 'seg-row profile-row'
+  const keyEl = document.createElement('span')
+  keyEl.textContent = label
+  const valEl = document.createElement('div')
+  valEl.className = 'profile-val'
+  buildValue(valEl)
+  row.append(keyEl, valEl)
+  container.append(row)
+}
+function renderProfile() {
+  const active = !!profile
+  const s = active ? summarizeProfile(profile) : null
+  $('profileDot').hidden = !active
+  $('profileBtn').classList.toggle('btn-tonal', active)
+  $('profileBtn').classList.toggle('btn-secondary', !active)
+  $('downloadExt').textContent = active ? '3MF' : 'STL'
+  $('threeMF').hidden = active
+  $('stlAlt').hidden = !active
+  $('batchLabel').textContent = active ? '3MF pack' : 'STL pack'
+  $('listDesc').textContent = active
+    ? 'Starting estimates include 65 hardware bins, 19 optional extras and 8 divider trials. Edit the targets or enter what you’ve made. Select a bin to edit it. The 3MF pack includes one Bambu project per remaining design with the saved print settings, plus a CSV of quantities.'
+    : 'Starting estimates include 65 hardware bins, 19 optional extras and 8 divider trials. Edit the targets or enter what you’ve made. Select a bin to edit it. The STL pack includes one file per remaining design and a CSV of quantities.'
+  $('stageProfile').hidden = !active
+  if (active) {
+    $('stageProfile').textContent = 'Bambu 3MF · ' + s.printer
+    $('stageProfile').title = 'Open saved Bambu print settings'
+  }
+  $('dropTitle').textContent = active
+    ? 'Drop a new Bambu .3mf to replace settings'
+    : 'Drop a Bambu .3mf project here'
+  $('uploadLabel').textContent = profileBusy ? 'Saving…' : active ? 'Replace .3mf' : 'Choose .3mf'
+  $('uploadProfile').disabled = profileBusy
+  $('clearProfile').hidden = !active
+  $('clearProfile').disabled = profileBusy
+  const details = $('profileDetails')
+  details.replaceChildren()
+  details.hidden = !active
+  if (active) {
+    addProfileRow(details, 'Source', (val) => {
+      const code = document.createElement('strong')
+      code.className = 'type-mono'
+      code.textContent = s.sourceFile || 'Uploaded .3mf'
+      val.append(code)
+    })
+    addProfileRow(details, 'Printer', (val) => {
+      const name = document.createElement('strong')
+      name.textContent = s.printer
+      val.append(name)
+      const bed = document.createElement('span')
+      bed.textContent =
+        s.bedSize[0] + ' × ' + s.bedSize[1] + ' mm bed' + (s.nozzle ? ' · ' + s.nozzle + ' mm nozzle' : '')
+      val.append(bed)
+    })
+    addProfileRow(details, 'Filament', (val) => {
+      if (s.filamentColor) {
+        const dot = document.createElement('span')
+        dot.className = 'profile-swatch'
+        dot.style.background = s.filamentColor
+        val.append(dot)
+      }
+      const name = document.createElement('strong')
+      name.textContent = s.filament
+      val.append(name)
+      const extra = [s.filamentType && s.filamentType !== s.filament ? s.filamentType : '', s.extruder !== '1' ? 'Slot ' + s.extruder : '']
+        .filter(Boolean)
+        .join(' · ')
+      if (extra) {
+        const span = document.createElement('span')
+        span.textContent = extra
+        val.append(span)
+      }
+    })
+    const specs = [
+      s.layerHeight ? s.layerHeight + ' mm layers' : '',
+      s.walls ? s.walls + ' walls' : '',
+      s.infill ? s.infill + (s.infillPattern ? ' ' + s.infillPattern : ' infill') : '',
+      s.bedType || '',
+      s.overrideCount ? s.overrideCount + ' object override' + (s.overrideCount === 1 ? '' : 's') : '',
+    ].filter(Boolean)
+    addProfileRow(details, 'Process', (val) => {
+      if (s.process) {
+        const name = document.createElement('strong')
+        name.textContent = s.process
+        val.append(name)
+      }
+      if (specs.length) {
+        const span = document.createElement('span')
+        span.textContent = specs.join(' · ')
+        val.append(span)
+      }
+    })
+  }
+  $('profileNote').textContent = profileBusy
+    ? 'Saving print settings…'
+    : active
+      ? sharedProfile
+        ? 'Shared with everyone on this site'
+        : 'Saved in this browser'
+      : sharedProfile
+        ? 'No shared print settings saved yet'
+        : 'No print profile saved'
+}
+async function syncProfile() {
+  if (!canUseApi) return
+  try {
+    const res = await fetch('/api/profile', { cache: 'no-store' })
+    if (!res.ok) return
+    const type = res.headers.get('content-type') || ''
+    if (!type.includes('application/json')) return
+    const data = await res.json()
+    if (!data || !('profile' in data)) return
+    sharedProfile = !!data.shared
+    if (sharedProfile) {
+      profile = data.profile ? validateProfile(data.profile) : null
+      cacheProfile(profile)
+    }
+    renderProfile()
+    update(p)
+  } catch {}
 }
 function save() {
   try {
@@ -278,6 +424,19 @@ function updateSteps() {
     el.parentElement.lastElementChild.disabled = +el.value >= +el.max
   }
 }
+function bedWarning(params) {
+  const [w, d] = dimensions(params)
+  if (profile) {
+    const [bw, bd] = summarizeProfile(profile).bedSize
+    if (Math.max(w, d) > Math.max(bw, bd) || Math.min(w, d) > Math.min(bw, bd)) {
+      return `Oversize for the saved ${bw} × ${bd} mm bed. Check bed size.`
+    }
+  }
+  if (Math.max(params.x, params.y) > 6) return 'Oversize for a 256 mm bed. Check bed size.'
+  if (Math.max(params.x, params.y) > 5) return 'Check bed margins before slicing a 6-cell bin.'
+  if (params.h > 62) return 'Check loaded drawer clearance above 62 mm.'
+  return ''
+}
 function update(params) {
   p = normalize(params)
   updateSteps()
@@ -296,13 +455,9 @@ function update(params) {
   select('layouts', (b, i) => mode === i)
   $('name').textContent = p.x + ' × ' + p.y + (p.scoop ? ' scoop bin' : ' bin')
   $('stats').textContent = dimensions(p).join(' × ') + ' mm  ·  ~' + Math.round(estimate(p)) + ' g PLA'
-  $('notice').hidden = Math.max(p.x, p.y) <= 5 && p.h <= 62
-  $('notice').textContent =
-    Math.max(p.x, p.y) > 6
-      ? 'Oversize for a 256 mm bed. Check bed size.'
-      : Math.max(p.x, p.y) > 5
-        ? 'Check bed margins before slicing a 6-cell bin.'
-        : 'Check loaded drawer clearance above 62 mm.'
+  const warning = bedWarning(p)
+  $('notice').hidden = !warning
+  $('notice').textContent = warning
   totals()
   document
     .querySelectorAll('#quick button')
@@ -362,18 +517,55 @@ function exportFile(format) {
   menu(false)
   if (!model) return
   try {
-    download(
-      filename(p) + '.' + format,
-      format === 'stl' ? stl(model) : threeMF(model),
-      'application/octet-stream',
-    )
+    const base = filename(p)
+    const data =
+      format === 'stl' ? stl(model) : profile ? bambu3MF(model, profile, base) : threeMF(model)
+    download(base + '.' + format, data, 'application/octet-stream')
   } catch (err) {
     show('Export failed. Try a different size.')
     console.error(err)
   }
 }
-$('download').onclick = () => exportFile('stl')
+$('download').onclick = () => exportFile(profile ? '3mf' : 'stl')
 $('threeMF').onclick = () => exportFile('3mf')
+$('stlAlt').onclick = () => exportFile('stl')
+
+const traps = new WeakMap()
+function openDialog(dialog, focusEl) {
+  traps.get(dialog)?.destroy()
+  traps.set(dialog, focusTrap(dialog))
+  dialog.showModal()
+  focusEl.focus()
+}
+function closeDialog(dialog) {
+  if (!dialog.open || dialog.classList.contains('closing')) return
+  const done = () => {
+    dialog.close()
+    dialog.classList.remove('closing')
+    traps.get(dialog)?.destroy()
+    traps.delete(dialog)
+  }
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return done()
+  dialog.classList.add('closing')
+  dialog
+    .getAnimations()
+    .find((a) => a.animationName === 'exit')
+    ?.finished.then(done, done) ?? done()
+}
+function wireDialog(dialog, closeButtons) {
+  for (const btn of closeButtons) btn.onclick = () => closeDialog(dialog)
+  dialog.oncancel = (e) => {
+    e.preventDefault()
+    closeDialog(dialog)
+  }
+  dialog.onclick = (e) => {
+    if (e.target !== dialog) return
+    const r = e.target.getBoundingClientRect()
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)
+      closeDialog(dialog)
+  }
+}
+
 function openList() {
   document.querySelector('.inventory').scrollTop = 0
   $('items').replaceChildren()
@@ -394,7 +586,7 @@ function openList() {
           : 'Extra'
     tr.innerHTML = `<button class="load-size">${title}<small>${describe(q)} · ${origin}</small></button><input type="number" min="0" max="9999" value="${r.target}" aria-label="${title} ${describe(q)} target"><input type="number" min="0" max="9999" value="${r.made}" aria-label="${title} ${describe(q)} made"><span>${remaining(r)}</span>`
     tr.querySelector('button').onclick = () => {
-      closeList()
+      closeDialog($('sheet'))
       load(q)
     }
     tr.querySelectorAll('input').forEach((input, i) => {
@@ -407,37 +599,123 @@ function openList() {
     })
     $('items').append(tr)
   }
-  trap = focusTrap($('sheet'))
-  $('sheet').showModal()
-  $('close').focus()
+  openDialog($('sheet'), $('close'))
 }
 $('list').onclick = $('all').onclick = openList
-let trap
-function closeList() {
-  const dialog = $('sheet')
-  if (!dialog.open || dialog.classList.contains('closing')) return
-  const done = () => {
-    dialog.close()
-    dialog.classList.remove('closing')
-    trap.destroy()
+wireDialog($('sheet'), [$('close')])
+
+function setProfileError(message) {
+  $('profileError').textContent = message || ''
+  $('profileError').hidden = !message
+}
+function openProfileDialog() {
+  setProfileError('')
+  renderProfile()
+  openDialog($('profileDialog'), $('closeProfile'))
+}
+$('profileBtn').onclick = $('stageProfile').onclick = openProfileDialog
+wireDialog($('profileDialog'), [$('closeProfile'), $('doneProfile')])
+
+async function handleProfileFile(file) {
+  if (!file || profileBusy) return
+  setProfileError('')
+  let next
+  try {
+    next = extractProfile(await file.arrayBuffer(), file.name)
+  } catch (err) {
+    setProfileError(err.message || 'Could not read print settings from this file.')
+    return
   }
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return done()
-  dialog.classList.add('closing')
-  dialog
-    .getAnimations()
-    .find((a) => a.animationName === 'exit')
-    ?.finished.then(done, done) ?? done()
+  if (canUseApi) {
+    profileBusy = true
+    renderProfile()
+    try {
+      const res = await fetch('/api/profile', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(next),
+      })
+      if (res.ok) {
+        const data = await res.json()
+        sharedProfile = !!data.shared
+        profile = validateProfile(data.profile || next)
+        cacheProfile(profile)
+        show('Saved Bambu print settings for everyone')
+      } else if (res.status === 404 || res.status === 503) {
+        sharedProfile = false
+        profile = next
+        cacheProfile(profile)
+        show('Saved Bambu print settings in this browser')
+      } else {
+        const errData = await res.json().catch(() => ({}))
+        setProfileError(errData.error || 'Could not save print settings.')
+      }
+    } catch {
+      sharedProfile = false
+      profile = next
+      cacheProfile(profile)
+      show('Saved Bambu print settings in this browser')
+    } finally {
+      profileBusy = false
+      renderProfile()
+      update(p)
+    }
+  } else {
+    profile = next
+    cacheProfile(profile)
+    renderProfile()
+    update(p)
+    show('Saved Bambu print settings in this browser')
+  }
 }
-$('close').onclick = closeList
-$('sheet').oncancel = (e) => {
+
+$('uploadProfile').onclick = () => $('profileFile').click()
+$('profileFile').onchange = (e) => {
+  const file = e.target.files?.[0]
+  e.target.value = ''
+  handleProfileFile(file)
+}
+const drop = $('profileDrop')
+drop.ondragover = (e) => {
   e.preventDefault()
-  closeList()
+  drop.classList.add('is-drag')
 }
-$('sheet').onclick = (e) => {
-  if (e.target !== $('sheet')) return
-  const r = e.target.getBoundingClientRect()
-  if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) closeList()
+drop.ondragleave = (e) => {
+  if (!drop.contains(e.relatedTarget)) drop.classList.remove('is-drag')
 }
+drop.ondrop = (e) => {
+  e.preventDefault()
+  drop.classList.remove('is-drag')
+  const file = e.dataTransfer?.files?.[0]
+  handleProfileFile(file)
+}
+$('clearProfile').onclick = async () => {
+  if (profileBusy) return
+  setProfileError('')
+  if (canUseApi && sharedProfile) {
+    profileBusy = true
+    renderProfile()
+    try {
+      const res = await fetch('/api/profile', { method: 'DELETE' })
+      if (!res.ok && res.status !== 404 && res.status !== 503) {
+        const errData = await res.json().catch(() => ({}))
+        setProfileError(errData.error || 'Could not remove shared print settings.')
+        return
+      }
+    } catch {
+      setProfileError('Could not reach the server to remove shared settings.')
+      return
+    } finally {
+      profileBusy = false
+    }
+  }
+  profile = null
+  cacheProfile(null)
+  renderProfile()
+  update(p)
+  show('Print settings removed')
+}
+
 $('add').onclick = () => {
   const key = designKey(p)
   let item = inventory.find((r) => r.key === key)
@@ -495,13 +773,16 @@ $('batch').onclick = async () => {
   const button = $('batch')
   const label = button.innerHTML
   const jobs = inventory.filter(remaining)
+  const useBambu = !!profile
   building = true
   button.disabled = true
   try {
     for (const [i, row] of jobs.entries()) {
       button.textContent = 'Building ' + (i + 1) + ' / ' + jobs.length
       await new Promise((resolve) => setTimeout(resolve, 5))
-      files[filename(row.params) + '.stl'] = stl(makeBin(lib, row.params))
+      const base = filename(row.params)
+      const solid = makeBin(lib, row.params)
+      files[base + (useBambu ? '.3mf' : '.stl')] = useBambu ? bambu3MF(solid, profile, base) : stl(solid)
     }
     download('2064-bin-pack.zip', zipSync(files, { level: 4 }), 'application/zip')
   } catch (err) {
@@ -532,7 +813,9 @@ function presets() {
 }
 for (const b of document.querySelectorAll('button[aria-label]'))
   if (!b.title) b.title = b.getAttribute('aria-label')
+renderProfile()
 update(defaults)
+syncProfile()
 factory({ wasmBinary: wasm })
   .then((kernel) => {
     kernel.setup()

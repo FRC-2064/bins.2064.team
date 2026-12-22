@@ -1,10 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import init from 'manifold-3d'
 import { unzipSync, strFromU8 } from 'fflate'
-import { defaults, normalize, makeBin, dimensions, designKey, cuts } from '../src/model.js'
-import { stl, threeMF } from '../src/export.js'
+import { defaults, normalize, makeBin, dimensions, designKey, cuts, filename } from '../src/model.js'
+import { stl, threeMF, bambu3MF } from '../src/export.js'
+import { extractProfile, summarizeProfile, validateProfile, bedBounds } from '../src/profile.js'
 import { starterList, remaining, restoreList } from '../src/stock.js'
 const lib = await init()
 lib.setup()
@@ -135,4 +139,140 @@ test('Stock totals reflect the count sheet with no duplicate models and eight ex
     list.reduce((n, r) => n + remaining(r), 0),
     82,
   )
+})
+test('Bambu 3MF profile extraction preserves global, object, and plate settings across bin sizes', () => {
+  const rawModel = makeBin(lib, defaults)
+  assert.throws(() => extractProfile(threeMF(rawModel), 'plain.3mf'), /Bambu Studio print settings/)
+
+  const checkSettings = JSON.parse(readFileSync('test/fixtures/check-settings.json', 'utf8'))
+  const seedProfile = validateProfile({
+    sourceFile: 'team-bin-a1mini.3mf',
+    appMeta: { application: 'BambuStudio-02.08.01.55', version3mf: '1', clientVersion: '02.08.01.55' },
+    projectSettings: {
+      ...checkSettings,
+      printer_settings_id: 'Bambu Lab A1 mini 0.4 nozzle',
+      print_settings_id: '0.20mm Standard @BBL A1M',
+      printable_area: ['0x0', '180x0', '180x180', '0x180'],
+      filament_settings_id: ['Bambu PLA Basic', 'Bambu PLA Matte'],
+      filament_type: ['PLA', 'PLA'],
+      filament_colour: ['#FF6A00', '#1A1A1A'],
+      curr_bed_type: 'Textured PEI Plate',
+    },
+    objectSettings: { extruder: '2', sparse_infill_density: '25%', wall_loops: '4' },
+    plateSettings: { curr_bed_type: 'Textured PEI Plate', filament_map_mode: 'Auto For Flush' },
+  })
+
+  const firstExport = bambu3MF(rawModel, seedProfile, filename(defaults))
+  const extracted = extractProfile(firstExport, 'uploaded-box.3mf')
+  const summary = summarizeProfile(extracted)
+  assert.equal(summary.printer, 'Bambu Lab A1 mini 0.4 nozzle')
+  assert.equal(summary.process, '0.20mm Standard @BBL A1M')
+  assert.equal(summary.filament, 'Bambu PLA Matte')
+  assert.equal(summary.filamentColor, '#1A1A1A')
+  assert.equal(summary.extruder, '2')
+  assert.equal(summary.walls, '4')
+  assert.equal(summary.infill, '25%')
+  assert.equal(summary.overrideCount, 2)
+  assert.deepEqual(summary.bedSize, [180, 180])
+  assert.deepEqual(bedBounds(extracted.projectSettings), { width: 180, depth: 180, cx: 90, cy: 90 })
+
+  const otherParams = { ...defaults, x: 3, y: 2, h: 35, cols: 3 }
+  const otherSolid = makeBin(lib, otherParams)
+  const reexported = bambu3MF(otherSolid, extracted, filename(otherParams))
+  const files = unzipSync(reexported)
+  assert.ok(files['3D/3dmodel.model'])
+  assert.ok(files['3D/_rels/3dmodel.model.rels'])
+  assert.ok(files['3D/Objects/object_1.model'])
+  assert.ok(files['Metadata/project_settings.config'])
+  assert.ok(files['Metadata/model_settings.config'])
+  assert.ok(files['Metadata/slice_info.config'])
+
+  const rootXml = strFromU8(files['3D/3dmodel.model'])
+  assert.match(rootXml, /BambuStudio-02\.08\.01\.55/)
+  assert.match(rootXml, /transform="1 0 0 0 1 0 0 0 1 90 90 0"/)
+  assert.match(rootXml, /transform="1 0 0 0 1 0 0 0 1 0 0 17\.5"/)
+
+  const objXml = strFromU8(files['3D/Objects/object_1.model'])
+  assert.equal(objXml.match(/<vertex /g).length, otherSolid.positions.length / 3)
+  assert.equal(objXml.match(/<triangle /g).length, otherSolid.indices.length / 3)
+
+  const modelSettingsXml = strFromU8(files['Metadata/model_settings.config'])
+  assert.match(modelSettingsXml, /key="extruder" value="2"/)
+  assert.match(modelSettingsXml, /key="sparse_infill_density" value="25%"/)
+  assert.match(modelSettingsXml, /key="wall_loops" value="4"/)
+  assert.match(modelSettingsXml, /key="curr_bed_type" value="Textured PEI Plate"/)
+
+  const settingsJson = JSON.parse(strFromU8(files['Metadata/project_settings.config']))
+  assert.equal(settingsJson.printer_settings_id, 'Bambu Lab A1 mini 0.4 nozzle')
+  assert.equal(settingsJson.layer_height, '0.2')
+})
+let hasOrca = false
+try {
+  execFileSync('orca-slicer', ['--help'], { cwd: tmpdir(), stdio: 'ignore' })
+  hasOrca = true
+} catch {}
+test('Generated Bambu 3MF slices cleanly in OrcaSlicer with extracted settings', { skip: !hasOrca }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bin-studio-3mf-'))
+  try {
+    const stlPath = join(dir, 'seed.stl')
+    const seed3mfPath = join(dir, 'seed.3mf')
+    const out3mfPath = join(dir, 'rebuilt.3mf')
+    const outDir = join(dir, 'sliced')
+    writeFileSync(stlPath, stl(makeBin(lib, defaults)))
+    const orcaOpts = { cwd: dir, env: { ...process.env, PWD: dir }, stdio: 'pipe' }
+    execFileSync(
+      'orca-slicer',
+      [
+        '--load-settings',
+        join(process.cwd(), 'test/fixtures/check-settings.json'),
+        '--arrange',
+        '1',
+        '--outputdir',
+        dir,
+        '--export-3mf',
+        'seed.3mf',
+        stlPath,
+      ],
+      orcaOpts,
+    )
+    const profile = extractProfile(readFileSync(seed3mfPath), 'seed.3mf')
+    profile.projectSettings.layer_height = '0.28'
+    profile.projectSettings.initial_layer_print_height = '0.28'
+    const custom = { ...defaults, x: 3, y: 2, h: 35, cols: 3 }
+    writeFileSync(out3mfPath, bambu3MF(makeBin(lib, custom), profile, filename(custom)))
+    execFileSync('orca-slicer', ['--slice', '0', '--export-statistics', '--outputdir', outDir, out3mfPath], orcaOpts)
+    const stats = JSON.parse(readFileSync(join(outDir, 'plate_1.statistics.json'), 'utf8'))
+    assert.equal(stats.summary.layer_count, Math.round(35 / 0.28))
+    assert.ok(stats.summary.weight > 50 && stats.summary.weight < 90)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+test('Profile API handler validates requests cleanly', async () => {
+  const api = await import('../api/profile.js')
+  const prevToken = process.env.BLOB_READ_WRITE_TOKEN
+  const prevStore = process.env.BLOB_STORE_ID
+  delete process.env.BLOB_READ_WRITE_TOKEN
+  delete process.env.BLOB_STORE_ID
+  try {
+    const res = await api.GET()
+    assert.equal(res.status, 200)
+    assert.deepEqual(await res.json(), { profile: null, shared: false })
+
+    process.env.BLOB_READ_WRITE_TOKEN = 'test-token'
+    const badJson = await api.PUT(new Request('http://localhost/api/profile', { method: 'PUT', body: '{bad' }))
+    assert.equal(badJson.status, 400)
+    const badProfile = await api.PUT(
+      new Request('http://localhost/api/profile', {
+        method: 'PUT',
+        body: JSON.stringify({ projectSettings: { foo: 'bar' } }),
+      }),
+    )
+    assert.equal(badProfile.status, 400)
+  } finally {
+    if (prevToken === undefined) delete process.env.BLOB_READ_WRITE_TOKEN
+    else process.env.BLOB_READ_WRITE_TOKEN = prevToken
+    if (prevStore === undefined) delete process.env.BLOB_STORE_ID
+    else process.env.BLOB_STORE_ID = prevStore
+  }
 })

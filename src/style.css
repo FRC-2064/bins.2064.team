@@ -96,8 +96,101 @@ header {
 #download i {
   margin-right: 8px;
 }
-#download span {
+#download .dl-prefix {
   white-space: pre;
+}
+.profile-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--color-success);
+  flex: none;
+}
+.profile-pill {
+  margin-top: 8px;
+  max-width: min(360px, 60vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: auto;
+}
+.dropzone {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 16px 18px;
+  border-radius: 20px;
+  background: var(--color-surface-container-high);
+  transition: background var(--dur-fast-effects) var(--ease-fast-effects);
+}
+.dropzone.is-drag {
+  background: var(--color-primary-container);
+  color: var(--color-on-primary-container);
+}
+.dropzone-body {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.dropzone-body > i {
+  width: 22px;
+  height: 22px;
+  color: var(--color-primary);
+}
+.dropzone-body strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 560;
+}
+.dropzone-body small {
+  display: block;
+  font-size: 12px;
+  color: var(--color-on-surface-variant);
+}
+.dropzone.is-drag .dropzone-body small,
+.dropzone.is-drag .dropzone-body > i {
+  color: inherit;
+}
+.profile-banner {
+  background: var(--color-error-container);
+  color: var(--color-on-error-container);
+  padding: 10px 14px;
+  border-radius: 16px;
+  font-size: 13px;
+}
+.profile-row {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+  padding: 10px 16px;
+  font-size: 14px;
+}
+.profile-row > span:first-child {
+  font-size: 13px;
+  color: var(--color-on-surface-variant);
+}
+.profile-val {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.profile-val strong {
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.profile-swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  flex: none;
+}
+#profileDetails {
+  overflow: auto;
 }
 #more {
   border-radius: 6px 24px 24px 6px;
@@ -107,9 +200,16 @@ header {
   position: absolute;
   top: calc(100% + 8px);
   right: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px;
   border-radius: 24px;
   box-shadow: var(--elev-2);
   background: var(--color-surface-container-high);
+}
+.menu .btn {
+  white-space: nowrap;
 }
 main {
   display: grid;
@@ -508,6 +608,15 @@ footer small {
     margin-left: 6px;
   }
 }
+@media (max-width: 900px) {
+  .profile-label {
+    display: none;
+  }
+  #profileBtn {
+    padding: 0 12px;
+    gap: 6px;
+  }
+}
 @media (max-width: 760px) {
   body {
     padding: 0 10px 12px;
@@ -529,7 +638,7 @@ footer small {
     gap: 4px;
   }
   .team,
-  #download span,
+  #download .dl-prefix,
   #list i {
     display: none;
   }
@@ -537,6 +646,19 @@ footer small {
   #download {
     padding: 0 12px;
     gap: 5px;
+    font-size: 13px;
+  }
+  #profileBtn {
+    padding: 0 10px;
+  }
+  .dropzone {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .profile-row {
+    grid-template-columns: 78px minmax(0, 1fr);
+    gap: 8px;
+    padding: 9px 12px;
     font-size: 13px;
   }
   main {
@@ -636,6 +758,9 @@ footer small {
   }
   #list,
   #download {
+    padding: 0 8px;
+  }
+  #profileBtn {
     padding: 0 8px;
   }
   #remaining,

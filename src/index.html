@@ -11,10 +11,11 @@
  <div class="brand"><svg class="logo" viewBox="0 0 40 40" fill="currentColor"><path fill-rule="evenodd" d="M20 1 38 10 38 29 20 39 2 29 2 10ZM7 11 20 17.7 33 11 20 4.7ZM6 15 6 26.7 18 33.3 18 21ZM22 21 22 33.3 34 26.7 34 15Z"/><path d="M8 26 8 19 16 23 16 30.5ZM24 23 32 19 32 26 24 30.5Z"/></svg>
  Bin Studio<span class="chip team">FRC 2064</span></div>
  <div class="actions"><button class="icon-btn" id="theme"></button>
+  <button id="profileBtn" class="btn btn-secondary" aria-label="Print settings" title="Print settings"><i data-icon="sliders"></i><span class="profile-label">Print settings</span><span class="profile-dot" id="profileDot" hidden></span></button>
   <button id="list" class="btn btn-secondary"><i data-icon="list"></i>Print list<span class="chip chip-sm chip-primary type-num" id="remaining"></span></button>
-  <div class="download"><button class="btn btn-filled" id="download" disabled><i data-icon="download"></i><span>Download </span>STL</button>
+  <div class="download"><button class="btn btn-filled" id="download" disabled><i data-icon="download"></i><span class="dl-prefix">Download </span><span id="downloadExt">STL</span></button>
    <button class="icon-btn icon-btn-filled" id="more" disabled title="Other download formats" aria-label="Other download formats" aria-expanded="false"><i data-icon="down"></i></button>
-   <div class="menu" id="format" hidden><button class="btn btn-secondary" id="threeMF">Download 3MF</button></div>
+   <div class="menu" id="format" hidden><button class="btn btn-secondary" id="threeMF">Download 3MF</button><button class="btn btn-secondary" id="stlAlt" hidden>Download STL</button></div>
   </div>
  </div>
 </header>
@@ -51,7 +52,7 @@
 <section class="stage card" aria-label="3D model preview">
  <canvas id="preview" tabindex="0" aria-label="Interactive bin model. Drag or use arrow keys to rotate, plus and minus to zoom, Home to reset."></canvas>
  <div class="stageTop">
-  <div><h1 class="type-headline" id="name">2 × 1 scoop bin</h1><div id="stats"></div></div>
+  <div><h1 class="type-headline" id="name">2 × 1 scoop bin</h1><div id="stats"></div><button class="chip chip-sm chip-success profile-pill" id="stageProfile" hidden></button></div>
   <div class="view"><i data-icon="cube"></i><select id="view" aria-label="View angle"><option value="Iso">Isometric</option><option>Top</option><option>Front</option><option>Side</option><option>Base</option><option disabled>Orbit</option></select><i data-icon="down"></i></div>
  </div>
  <div id="notice" class="banner" role="status" hidden></div>
@@ -75,9 +76,27 @@
 <dialog id="sheet" aria-labelledby="listheading">
  <div class="heading"><h2 class="type-headline" id="listheading">Print list</h2><button class="icon-btn" id="close" aria-label="Close print list"><i data-icon="close"></i></button></div>
  <p id="summary"></p>
- <p>Starting estimates include 65 hardware bins, 19 optional extras and 8 divider trials. Edit the targets or enter what you’ve made. Select a bin to edit it. The STL pack includes one file per remaining design and a CSV of quantities.</p>
+ <p id="listDesc">Starting estimates include 65 hardware bins, 19 optional extras and 8 divider trials. Edit the targets or enter what you’ve made. Select a bin to edit it. The STL pack includes one file per remaining design and a CSV of quantities.</p>
  <div class="inventory"><div class="gridrow type-label"><span>Bin · height</span><span>Target</span><span>Made</span><span>Left</span></div><div id="items" class="seg-list" role="list"></div></div>
- <footer><small id="saveNote">Saved in this browser</small><button class="btn btn-secondary" id="csv"><i data-icon="download"></i>CSV</button><button class="btn btn-filled" id="batch"><i data-icon="download"></i>STL pack</button></footer>
+ <footer><small id="saveNote">Saved in this browser</small><button class="btn btn-secondary" id="csv"><i data-icon="download"></i>CSV</button><button class="btn btn-filled" id="batch"><i data-icon="download"></i><span id="batchLabel">STL pack</span></button></footer>
+</dialog>
+<dialog id="profileDialog" aria-labelledby="profileHeading">
+ <div class="heading"><h2 class="type-headline" id="profileHeading">Bambu print settings</h2><button class="icon-btn" id="closeProfile" aria-label="Close print settings"><i data-icon="close"></i></button></div>
+ <p>Upload a Bambu Studio or OrcaSlicer project (.3mf) from one bin. Its printer, filament, and process settings are saved and embedded into every downloaded bin.</p>
+ <div id="profileDrop" class="dropzone">
+  <input id="profileFile" type="file" accept=".3mf" hidden>
+  <div class="dropzone-body">
+   <i data-icon="upload"></i>
+   <div>
+    <strong id="dropTitle">Drop a Bambu .3mf project here</strong>
+    <small>In Bambu Studio, use File → Save Project As (.3mf)</small>
+   </div>
+  </div>
+  <button type="button" class="btn btn-tonal" id="uploadProfile"><i data-icon="upload"></i><span id="uploadLabel">Choose .3mf</span></button>
+ </div>
+ <div id="profileError" class="profile-banner" role="alert" hidden></div>
+ <div id="profileDetails" class="seg-list" hidden></div>
+ <footer><small id="profileNote">No print profile saved</small><button type="button" class="btn btn-danger" id="clearProfile" hidden><i data-icon="trash"></i>Remove</button><button type="button" class="btn btn-secondary" id="doneProfile">Done</button></footer>
 </dialog>
 <div id="toast" class="banner" role="status" hidden></div>
 <script>/*SCRIPT*/</script>

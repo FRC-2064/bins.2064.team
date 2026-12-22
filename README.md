@@ -7,7 +7,7 @@ Open [Bin Studio](https://bins.2064.team) in a modern browser. The single file c
 1. Set width and depth in 42 mm cells and overall height in millimeters. Press Enter to apply typed values. The starting model matches the team's 2 × 1 scoop bin at 83.5 × 41.5 × 42 mm.
 2. Choose columns, rows or a grid. The counts refer to compartments. Two columns create one integral wall. For two compartments, adjust the split from the left or front. Larger counts divide the space evenly. The scoop and label shelf can each be switched off.
 3. Drag to rotate or use the view selector. Scroll or pinch to zoom. With the preview focused, use arrows, +, − and Home. Colors only affect the preview.
-4. Download the current STL or choose 3MF from the arrow beside it. Import the geometry at 100% in millimeters, feet down, with the profile for the actual printer. Check bed margins and drawer clearance. Custom sizes can exceed the printer bed or drawer height.
+4. Download the current STL or choose 3MF from the arrow beside it. To share one Bambu Studio / OrcaSlicer print profile across every bin, open **Print settings** and upload any `.3mf` project saved from Bambu Studio (`File → Save Project As`). Once saved, **Download 3MF** and the **3MF pack** embed those printer, filament, process, and object settings into every generated bin, with STL still available from the arrow menu. Check bed margins and drawer clearance. Custom sizes can exceed the printer bed or drawer height.
 
 ## Decide quantities as you go
 
@@ -40,7 +40,7 @@ The model generator lives in [model.js](src/model.js), the estimates in [stock.j
 
 The custom domain belongs to the separate `bins.2064.team` Vercel project. Its Cloudflare record in the `2064.team` zone is a DNS-only CNAME named `bins` pointing to `736ae6e10979102e.vercel-dns-017.com` with automatic TTL. If the Vercel project moves, check the recommended target in the new project's domain settings.
 
-The deployment directory is `dist`. The build copies the standalone editor to `dist/index.html`. The [Vercel configuration](vercel.json) marks it as a static site and asks search engines to skip indexing it. Anyone with the address can use it. The editor keeps quantities on that browser and origin. Each device starts with a fresh queue, and switching from the offline file to the website also starts a fresh queue.
+The deployment directory is `dist` and `/api/profile` stores the team's shared Bambu print profile in a private Vercel Blob store (`BLOB_READ_WRITE_TOKEN`). The build copies the standalone editor to `dist/index.html`. The [Vercel configuration](vercel.json) asks search engines to skip indexing it. Anyone with the address can use it. The editor keeps print-list quantities on that browser and origin, while uploaded Bambu print settings sync across everyone on the website (and fall back to local browser storage when opened as an offline file).
 
 For a new checkout, sign in to Vercel and link the repository root to the team's existing Bin Studio project. From the repository root, run
 
