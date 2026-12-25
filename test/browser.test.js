@@ -39,6 +39,7 @@ async function makeSampleBambuFiles() {
     plateSettings: { curr_bed_type: 'Textured PEI Plate' },
   })
   return {
+    profile,
     bambu: bambu3MF(solid, profile, filename(defaults)),
     plain: threeMF(solid),
   }
@@ -314,3 +315,66 @@ test(
     await ctx3.close()
   },
 )
+
+for (const remove of [false, true]) {
+  test(
+    `Shared profile ${remove ? 'removal' : 'replacement'} between jobs preserves the active pack`,
+    { skip: skip || !!hosted },
+    async (t) => {
+      const { profile } = await makeSampleBambuFiles()
+      const browser = await chromium.launch({ executablePath })
+      t.after(() => browser.close())
+      const page = await browser.newPage()
+      const errors = []
+      page.on('pageerror', (error) => errors.push(error))
+      await page.addInitScript((cached) => {
+        localStorage.setItem('2064-bin-profile-v1', JSON.stringify(cached))
+      }, profile)
+      await page.route('http://localhost/', (route) => route.fulfill({ path: 'dist/index.html' }))
+      const pending = Promise.withResolvers()
+      await page.route('**/api/profile', pending.resolve)
+      await page.goto('http://localhost/')
+      await page.waitForSelector('#download:enabled')
+      await page.click('#list')
+
+      // Hold the second job at the batch loop's yield until the shared profile has rendered.
+      await page.evaluate(() => {
+        const schedule = window.setTimeout
+        window.setTimeout = (callback, delay, ...args) => {
+          if (delay === 5 && document.querySelector('#batch').textContent.includes('Building 2 /')) {
+            window.setTimeout = schedule
+            window.resumeBatch = callback
+            return
+          }
+          return schedule(callback, delay, ...args)
+        }
+      })
+      await page.click('#batch')
+      await page.waitForFunction(() => !!window.resumeBatch)
+      const replacement = remove ? null : structuredClone(profile)
+      if (replacement) replacement.projectSettings.printer_settings_id = 'New printer'
+      const route = await pending.promise
+      await route.fulfill({ json: { shared: true, profile: replacement } })
+      await page.waitForFunction(
+        (removed) => {
+          const stage = document.querySelector('#stageProfile')
+          return removed ? stage.hidden : stage.textContent.includes('New printer')
+        },
+        remove,
+        { timeout: 5000 },
+      )
+      assert.match(await page.innerText('#batch'), /Building 2 \//)
+      const [download] = await Promise.all([page.waitForEvent('download'), page.evaluate(() => window.resumeBatch())])
+      const files = unzipSync(readFileSync(await download.path()))
+      const projects = Object.keys(files).filter((name) => name.endsWith('.3mf'))
+      assert.equal(projects.length, 15)
+      for (const name of projects) {
+        const settings = JSON.parse(strFromU8(unzipSync(files[name])['Metadata/project_settings.config']))
+        assert.equal(settings.printer_settings_id, profile.projectSettings.printer_settings_id)
+      }
+      assert.equal(await page.innerText('#batch'), remove ? 'STL pack' : '3MF pack')
+      assert.equal(await page.isEnabled('#batch'), true)
+      assert.deepEqual(errors, [])
+    },
+  )
+}

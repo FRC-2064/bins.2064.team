@@ -868,18 +868,20 @@ $('csv').onclick = () => download('2064-bin-list.csv', printCSV(), 'text/csv')
 $('batch').onclick = async () => {
   const files = { '2064-bin-list.csv': strToU8(printCSV()) }
   const button = $('batch')
-  const label = button.innerHTML
+  const progress = $('batchProgress')
   const jobs = inventory.filter(remaining)
-  const useBambu = !!profile
+  const batchProfile = profile
   building = true
   button.disabled = true
+  $('batchLabel').hidden = true
+  progress.hidden = false
   try {
     for (const [i, row] of jobs.entries()) {
-      button.textContent = 'Building ' + (i + 1) + ' / ' + jobs.length
+      progress.textContent = 'Building ' + (i + 1) + ' / ' + jobs.length
       await new Promise((resolve) => setTimeout(resolve, 5))
       const base = filename(row.params)
       const solid = makeBin(lib, row.params)
-      files[base + (useBambu ? '.3mf' : '.stl')] = useBambu ? bambu3MF(solid, profile, base) : stl(solid)
+      files[base + (batchProfile ? '.3mf' : '.stl')] = batchProfile ? bambu3MF(solid, batchProfile, base) : stl(solid)
     }
     download('2064-bin-pack.zip', zipSync(files, { level: 4 }), 'application/zip')
   } catch (err) {
@@ -887,7 +889,8 @@ $('batch').onclick = async () => {
     console.error(err)
   } finally {
     building = false
-    button.innerHTML = label
+    progress.hidden = true
+    $('batchLabel').hidden = false
     totals()
   }
 }
