@@ -8,7 +8,7 @@ import init from 'manifold-3d'
 import { unzipSync, strFromU8 } from 'fflate'
 import { defaults, normalize, makeBin, dimensions, designKey, cuts, filename } from '../src/model.js'
 import { stl, threeMF, bambu3MF } from '../src/export.js'
-import { extractProfile, summarizeProfile, validateProfile, bedBounds } from '../src/profile.js'
+import { extractProfile, summarizeProfile, validateProfile, bedBounds, bedWarning } from '../src/profile.js'
 import { starterList, remaining, restoreList } from '../src/stock.js'
 const lib = await init()
 lib.setup()
@@ -205,6 +205,48 @@ test('Bambu 3MF profile extraction preserves global, object, and plate settings 
   const settingsJson = JSON.parse(strFromU8(files['Metadata/project_settings.config']))
   assert.equal(settingsJson.printer_settings_id, 'Bambu Lab A1 mini 0.4 nozzle')
   assert.equal(settingsJson.layer_height, '0.2')
+})
+test('Bed warnings respect saved printer bed sizes and keep drawer height checks independent', () => {
+  const checkSettings = JSON.parse(readFileSync('test/fixtures/check-settings.json', 'utf8'))
+  const makeProfile = (printable_area) => {
+    const projectSettings = { ...checkSettings }
+    if (printable_area === undefined) delete projectSettings.printable_area
+    else projectSettings.printable_area = printable_area
+    return validateProfile({ sourceFile: 'bed.3mf', projectSettings })
+  }
+
+  const profile350 = makeProfile(['0x0', '350x0', '350x350', '0x350'])
+  const profile256 = makeProfile(['0x0', '256x0', '256x256', '0x256'])
+  const profileRect = makeProfile(['0x0', '350x0', '350x200', '0x200'])
+  const profileMissingArea = makeProfile(undefined)
+  const profileInvalidArea = makeProfile(['bad', '0x0'])
+
+  const bin7x2 = { ...defaults, x: 7, y: 2, h: 42 }
+  assert.equal(bedWarning(bin7x2, profile350), '')
+  assert.equal(bedWarning(bin7x2, profile256), 'Oversize for the saved 256 × 256 mm bed. Check bed size.')
+  assert.equal(bedWarning(bin7x2, null), 'Oversize for a 256 mm bed. Check bed size.')
+  assert.equal(bedWarning(bin7x2, profileMissingArea), 'Oversize for a 256 mm bed. Check bed size.')
+  assert.equal(bedWarning(bin7x2, profileInvalidArea), 'Oversize for a 256 mm bed. Check bed size.')
+
+  const bin6x2 = { ...defaults, x: 6, y: 2, h: 42 }
+  assert.equal(bedWarning(bin6x2, profile350), '')
+  assert.equal(bedWarning(bin6x2, null), 'Check bed margins before slicing a 6-cell bin.')
+  assert.equal(bedWarning(bin6x2, profileMissingArea), 'Check bed margins before slicing a 6-cell bin.')
+
+  const bin9x2 = { ...defaults, x: 9, y: 2, h: 42 }
+  assert.equal(bedWarning(bin9x2, profile350), 'Oversize for the saved 350 × 350 mm bed. Check bed size.')
+
+  assert.equal(bedWarning({ ...defaults, x: 7, y: 4, h: 42 }, profileRect), '')
+  assert.equal(
+    bedWarning({ ...defaults, x: 7, y: 5, h: 42 }, profileRect),
+    'Oversize for the saved 350 × 200 mm bed. Check bed size.',
+  )
+
+  const tall7x2 = { ...defaults, x: 7, y: 2, h: 70 }
+  assert.equal(bedWarning(tall7x2, profile350), 'Check loaded drawer clearance above 62 mm.')
+  assert.equal(bedWarning(tall7x2, profile256), 'Oversize for the saved 256 × 256 mm bed. Check bed size.')
+  assert.equal(bedWarning({ ...defaults, x: 2, y: 1, h: 70 }, profile256), 'Check loaded drawer clearance above 62 mm.')
+  assert.equal(bedWarning({ ...defaults, x: 2, y: 1, h: 70 }, null), 'Check loaded drawer clearance above 62 mm.')
 })
 let hasOrca = false
 try {

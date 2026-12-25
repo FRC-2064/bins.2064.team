@@ -31,7 +31,7 @@ import factory from 'manifold-3d'
 import wasm from 'manifold-3d/manifold.wasm'
 import { defaults, dimensions, designKey, filename, normalize, makeBin } from './model.js'
 import { stl, threeMF, bambu3MF } from './export.js'
-import { extractProfile, summarizeProfile, validateProfile } from './profile.js'
+import { bedWarning, extractProfile, summarizeProfile, validateProfile } from './profile.js'
 import { count, restoreList, describe, remaining, estimate } from './stock.js'
 import { views, orthoViews, palette, createRenderer, createThumbnailer } from './preview.js'
 
@@ -498,21 +498,8 @@ function updateSteps() {
     el.parentElement.lastElementChild.disabled = +el.value >= +el.max
   }
 }
-function bedWarning(params) {
-  const [w, d] = dimensions(params)
-  if (profile) {
-    const [bw, bd] = summarizeProfile(profile).bedSize
-    if (Math.max(w, d) > Math.max(bw, bd) || Math.min(w, d) > Math.min(bw, bd)) {
-      return `Oversize for the saved ${bw} × ${bd} mm bed. Check bed size.`
-    }
-  }
-  if (Math.max(params.x, params.y) > 6) return 'Oversize for a 256 mm bed. Check bed size.'
-  if (Math.max(params.x, params.y) > 5) return 'Check bed margins before slicing a 6-cell bin.'
-  if (params.h > 62) return 'Check loaded drawer clearance above 62 mm.'
-  return ''
-}
 function refreshBedNotice() {
-  const warning = bedWarning(p)
+  const warning = bedWarning(p, profile)
   $('notice').hidden = !warning
   $('notice').textContent = warning
   totals()

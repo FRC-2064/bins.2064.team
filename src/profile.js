@@ -1,4 +1,5 @@
 import { unzipSync, strFromU8 } from 'fflate'
+import { dimensions } from './model.js'
 
 export const PROFILE_SCHEMA = 1
 export const MAX_PROFILE_BYTES = 512 * 1024
@@ -156,15 +157,18 @@ function parseAppMeta(modelXml, sliceInfoXml) {
   return appMeta
 }
 
-export function bedBounds(projectSettings) {
+export function savedBedBounds(projectSettings) {
   const area = projectSettings?.printable_area
-  if (!Array.isArray(area) || !area.length) return { width: 256, depth: 256, cx: 128, cy: 128 }
+  if (!Array.isArray(area) || !area.length) return null
   let minX = Infinity,
     maxX = -Infinity,
     minY = Infinity,
     maxY = -Infinity
   for (const pt of area) {
-    const [x, y] = String(pt).split('x').map(Number)
+    const parts = String(pt).split('x')
+    if (parts.length !== 2 || !parts[0].trim() || !parts[1].trim()) continue
+    const x = Number(parts[0])
+    const y = Number(parts[1])
     if (Number.isFinite(x) && Number.isFinite(y)) {
       minX = Math.min(minX, x)
       maxX = Math.max(maxX, x)
@@ -173,14 +177,37 @@ export function bedBounds(projectSettings) {
     }
   }
   if (!Number.isFinite(minX) || maxX <= minX || maxY <= minY) {
-    return { width: 256, depth: 256, cx: 128, cy: 128 }
+    return null
   }
+  const width = Math.round((maxX - minX) * 100) / 100
+  const depth = Math.round((maxY - minY) * 100) / 100
+  if (!(width > 0 && depth > 0)) return null
   return {
-    width: Math.round((maxX - minX) * 100) / 100,
-    depth: Math.round((maxY - minY) * 100) / 100,
+    width,
+    depth,
     cx: Math.round(((minX + maxX) / 2) * 100) / 100,
     cy: Math.round(((minY + maxY) / 2) * 100) / 100,
   }
+}
+
+export function bedBounds(projectSettings) {
+  return savedBedBounds(projectSettings) || { width: 256, depth: 256, cx: 128, cy: 128 }
+}
+
+export function bedWarning(params, profile = null) {
+  const [w, d] = dimensions(params)
+  const savedBed = profile ? savedBedBounds(profile.projectSettings) : null
+  if (savedBed) {
+    const { width: bw, depth: bd } = savedBed
+    if (Math.max(w, d) > Math.max(bw, bd) || Math.min(w, d) > Math.min(bw, bd)) {
+      return `Oversize for the saved ${bw} × ${bd} mm bed. Check bed size.`
+    }
+  } else {
+    if (Math.max(params.x, params.y) > 6) return 'Oversize for a 256 mm bed. Check bed size.'
+    if (Math.max(params.x, params.y) > 5) return 'Check bed margins before slicing a 6-cell bin.'
+  }
+  if (params.h > 62) return 'Check loaded drawer clearance above 62 mm.'
+  return ''
 }
 
 function firstOrIndex(val, idx = 0) {

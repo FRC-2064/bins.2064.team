@@ -314,3 +314,88 @@ test(
     await ctx3.close()
   },
 )
+
+test(
+  'Bed oversize notice adapts to 350 mm, 256 mm, and absent profiles without hiding drawer height warnings',
+  { skip: skip || !!hosted },
+  async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), 'bin-studio-bed-warning-'))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    const lib = await init()
+    lib.setup()
+    const solid = makeBin(lib, defaults)
+    const checkSettings = JSON.parse(readFileSync('test/fixtures/check-settings.json', 'utf8'))
+    const writeProfile = (fileName, printer, printableArea) => {
+      const profile = validateProfile({
+        sourceFile: fileName,
+        projectSettings: {
+          ...checkSettings,
+          printer_settings_id: printer,
+          printable_area: printableArea,
+        },
+      })
+      const filePath = join(dir, fileName)
+      writeFileSync(filePath, bambu3MF(solid, profile, filename(defaults)))
+      return filePath
+    }
+    const profile350Path = writeProfile('large-350.3mf', 'Voron 2.4 350', ['0x0', '350x0', '350x350', '0x350'])
+    const profile256Path = writeProfile('x1c-256.3mf', 'Bambu Lab X1 Carbon 0.4 nozzle', [
+      '0x0',
+      '256x0',
+      '256x256',
+      '0x256',
+    ])
+
+    const browser = await chromium.launch({ executablePath })
+    t.after(() => browser.close())
+    const page = await browser.newPage({ viewport: { width: 1280, height: 760 }, offline: true })
+    page.setDefaultTimeout(10000)
+    const errors = []
+    page.on('pageerror', (e) => errors.push(e.message))
+    await page.goto(target)
+    await page.waitForSelector('#download:enabled')
+
+    await page.fill('#x', '7')
+    await page.press('#x', 'Enter')
+    await page.fill('#y', '2')
+    await page.press('#y', 'Enter')
+    assert.equal(await page.isHidden('#notice'), false)
+    assert.equal(await page.textContent('#notice'), 'Oversize for a 256 mm bed. Check bed size.')
+
+    await page.click('#profileBtn')
+    await page.waitForSelector('#profileDialog[open]')
+    await page.setInputFiles('#profileFile', profile350Path)
+    await page.waitForSelector('#profileDetails:not([hidden])')
+    await page.click('#doneProfile')
+    await page.waitForSelector('#profileDialog', { state: 'hidden' })
+    assert.equal(await page.isHidden('#notice'), true)
+
+    await page.fill('#h', '70')
+    await page.press('#h', 'Enter')
+    assert.equal(await page.isHidden('#notice'), false)
+    assert.equal(await page.textContent('#notice'), 'Check loaded drawer clearance above 62 mm.')
+
+    await page.fill('#h', '42')
+    await page.press('#h', 'Enter')
+    assert.equal(await page.isHidden('#notice'), true)
+
+    await page.click('#stageProfile')
+    await page.waitForSelector('#profileDialog[open]')
+    await page.setInputFiles('#profileFile', profile256Path)
+    await page.waitForSelector('#profileDetails:not([hidden])')
+    await page.click('#doneProfile')
+    await page.waitForSelector('#profileDialog', { state: 'hidden' })
+    assert.equal(await page.isHidden('#notice'), false)
+    assert.equal(await page.textContent('#notice'), 'Oversize for the saved 256 × 256 mm bed. Check bed size.')
+
+    await page.click('#stageProfile')
+    await page.waitForSelector('#profileDialog[open]')
+    await page.click('#clearProfile')
+    await page.waitForSelector('#profileDetails', { state: 'hidden' })
+    await page.click('#closeProfile')
+    await page.waitForSelector('#profileDialog', { state: 'hidden' })
+    assert.equal(await page.isHidden('#notice'), false)
+    assert.equal(await page.textContent('#notice'), 'Oversize for a 256 mm bed. Check bed size.')
+    assert.deepEqual(errors, [])
+  },
+)
